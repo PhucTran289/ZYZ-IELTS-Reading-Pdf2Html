@@ -6,12 +6,15 @@
 
 Every PDF has a consistent layout (italic instructions, bold question numbers, bold
 option letters), so the parser works from font styles and positions instead of plain text.
-The answer pages are pictures: they are exported next to the test, and the answers used for
-marking come from ``Script/answers.json``.
+The answer pages are pictures in Chinese and are left out. What they hold comes from three files:
+``Script/answers.json`` (marking), ``Script/explanations.json`` (for each question the sentences
+of the passage that prove the answer, ``q``, and a short reason in English, ``x``) and
+``Script/topics.json`` (the English topic shown under a title that
+does not say it already).
 
 Output:
     de/data/<id>.json   one test (passage, question groups, answers)
-    de/img/<id>-*.webp  diagrams and answer explanations
+    de/img/<id>-*.webp  diagrams
     de/list.json        the catalogue shown on the home page
 """
 from __future__ import annotations
@@ -31,6 +34,8 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / "de"
 ANSWERS = ROOT / "Script" / "answers.json"
+EXPLANATIONS = ROOT / "Script" / "explanations.json"
+TOPICS = ROOT / "Script" / "topics.json"
 
 ROMAN = ["i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x", "xi", "xii", "xiii", "xiv"]
 DASH = r"[-–—]"
@@ -527,7 +532,6 @@ def parse_group(head: Line, lines: list[Line], ctx: dict) -> dict:
 def parse_pdf(path: Path, tid: str, img_dir: Path) -> dict:
     doc = pymupdf.open(path)
     lines: list[Line] = []
-    answer_pages = []
     for n, page in enumerate(doc):
         ls = page_lines(page, n)
         body = []
@@ -536,9 +540,7 @@ def parse_pdf(path: Path, tid: str, img_dir: Path) -> dict:
                 break
             body.append(l)
         body = [l for l in body if not re.search(r"[\u4e00-\u9fff\u2f00-\u2fdf]", l.text)]
-        if n >= 2 and page.get_images() and (len(body) < 3):
-            answer_pages.append(n)
-        else:
+        if n < 2 or not page.get_images() or len(body) >= 3:  # otherwise an answer page
             lines += body
     # split into: intro / question groups / passage
     lines = [l for l in lines if l.text]
@@ -575,23 +577,12 @@ def parse_pdf(path: Path, tid: str, img_dir: Path) -> dict:
                 crop(doc, n, y0, y1, img_dir / name, x0, x1, 800)
                 figures.append(name)
     groups = [parse_group(s[1], s[2], ctx) for s in segs if s[0] == "q"]
-    expl = []
-    for n in answer_pages:
-        # render the page instead of exporting the pictures: some are pasted over each other
-        box = pymupdf.Rect()
-        for info in doc[n].get_image_info():
-            box |= pymupdf.Rect(info["bbox"])
-        for l in page_lines(doc[n], n):
-            if re.search(r"[\u4e00-\u9fff\u2f00-\u2fdf]", l.text):
-                box |= pymupdf.Rect(l.x0, l.y - 14, l.x1, l.y + 6)
-        name = f"{tid}-a{len(expl)}.webp"
-        crop(doc, n, box.y0 - 4, box.y1 + 4, img_dir / name, box.x0 - 8, box.x1 + 8)
-        expl.append(name)
-    return dict(title=title, sub=sub, passage=paras, figures=figures, groups=groups, expl=expl)
+    return dict(title=title, sub=sub, passage=paras, figures=figures, groups=groups)
 
 
 def catalogue() -> list[dict]:
     res = []
+    topics = json.loads(TOPICS.read_text("utf-8"))
     base = next(ROOT.glob("ZYZ*"))
     for path in sorted(base.rglob("*.pdf")):
         rel = path.relative_to(base).as_posix()
@@ -600,10 +591,11 @@ def catalogue() -> list[dict]:
         m = re.match(r"^(?:(\d+)\. )?P(\d)(?:\([^)]*\))? - (.+?)(?:【.】)?\.pdf$", path.name)
         num, part, name = m.groups()
         z = re.search(r"\s+([A-Z]{2}(?=[\u4e00-\u9fff]))?[\u4e00-\u9fff].*$", name)
-        zh = z.group(0).strip() if z else ""
         en = (name[: z.start()] if z else name).replace("_", "?").strip()
-        res.append(dict(id=f"p{part}-{num or 'drama'}", part=int(part), freq="cao" if "/1. 高频/" in rel else "vua",
-                        title=en, zh=zh, path=path))
+        en = re.sub(r"(?<=[a-z])\d$", "", en)  # stray digit: "The Placebo Effect5"
+        tid = f"p{part}-{num or 'drama'}"
+        res.append(dict(id=tid, part=int(part), freq="cao" if "/1. 高频/" in rel else "vua",
+                        title=en, topic=topics.get(tid, ""), path=path))
     res.sort(key=lambda t: (t["part"], t["freq"] != "cao", int(re.sub(r"\D", "", t["id"][3:]) or 999)))
     return res
 
@@ -644,11 +636,28 @@ def check(t: dict) -> list[str]:
     return errs
 
 
-def build_one(t: dict, answers: dict) -> list[str]:
+def check_explanations(t: dict) -> list[str]:
+    """Every question is explained once, and every quote is really in the passage."""
+    errs = []
+    want = sorted(n for g in t["groups"] for n in g["nums"])
+    got = sorted(n for e in t["expl"] for n in e["n"])
+    if got != want:
+        errs.append(f"explanations for {got}")
+    squash = lambda h: re.sub(r"\s+", "", html.unescape(re.sub(r"<[^>]+>", "", h)))
+    passage = "".join(squash(p["h"]) for p in t["passage"])
+    for e in t["expl"]:
+        errs += [f"Q{e['n'][0]} quote not in passage: {q[:40]}" for q in e["q"] if squash(q) not in passage]
+    if re.search(r"[\u3400-\u9fff]", json.dumps(t, ensure_ascii=False)):
+        errs.append("Chinese text left")
+    return errs
+
+
+def build_one(t: dict, answers: dict, expl: list[dict]) -> list[str]:
     data = {k: v for k, v in t.items() if k != "path"}
     data |= {k: v for k, v in parse_pdf(t["path"], t["id"], OUT / "img").items() if k != "title"}
     data["answers"] = answers
-    errs = check(data)
+    data["expl"] = expl
+    errs = check(data) + check_explanations(data)
     for g in data["groups"]:
         for n in g["nums"]:
             opts = g.get("choices")
@@ -667,6 +676,7 @@ def build_one(t: dict, answers: dict) -> list[str]:
 
 def main() -> int:
     answers = json.loads(ANSWERS.read_text("utf-8")) if ANSWERS.exists() else {}
+    explanations = json.loads(EXPLANATIONS.read_text("utf-8"))
     only = set(sys.argv[1:])
     if not only and OUT.exists():
         shutil.rmtree(OUT)
@@ -675,7 +685,8 @@ def main() -> int:
     tests, bad = catalogue(), 0
     todo = [t for t in tests if not only or t["id"] in only]
     with ProcessPoolExecutor() as pool:
-        for t, errs in zip(todo, pool.map(build_one, todo, [answers.get(t["id"], {}) for t in todo])):
+        for t, errs in zip(todo, pool.map(build_one, todo, [answers.get(t["id"], {}) for t in todo],
+                                          [explanations.get(t["id"], []) for t in todo])):
             if errs:
                 bad += 1
                 print(t["id"], t["title"][:40], "|", "; ".join(errs))

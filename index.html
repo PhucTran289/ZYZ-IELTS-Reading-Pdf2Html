@@ -127,8 +127,14 @@ select:hover,.gap input:hover{border-color:var(--brand-2)}
 .result strong{font-size:1.6em;display:block;line-height:1.2}
 .result p{margin:4px 0 12px;color:#33424e}
 .result .row{display:flex;gap:8px;flex-wrap:wrap}
-.expl img{width:100%;display:block;margin-top:10px;border:1px solid var(--line);border-radius:6px}
 .expl summary{cursor:pointer;font-weight:600;padding:10px 0}
+.expl .e{padding:14px 0;border-top:1px solid var(--line)}
+.expl p{margin:0 0 6px}
+.expl .e>:last-child{margin-bottom:0}
+.expl .a{display:flex;gap:10px;align-items:baseline}
+.expl .a b{color:var(--ok)}
+.expl .miss .num{color:var(--bad)}
+.expl blockquote{margin:0 0 6px;padding-left:12px;border-left:3px solid #b7cbdc;font-family:var(--serif);color:#33424e;overflow-wrap:break-word}
 .nav{display:flex;align-items:center;gap:6px;padding:8px 16px;background:#fff;border-top:1px solid var(--line);overflow-x:auto}
 .nav button{flex:none;width:34px;height:32px;border:1px solid var(--line);background:#fff;border-radius:6px;font-size:14px;font-variant-numeric:tabular-nums}
 .nav button:hover{border-color:var(--brand-2)}
@@ -203,7 +209,7 @@ async function home() {
     $$("[data-part]").forEach(b => b.setAttribute("aria-pressed", +b.dataset.part === view.part));
     $$("[data-freq]").forEach(b => b.setAttribute("aria-pressed", b.dataset.freq === view.freq));
     const q = norm(view.q.trim());
-    shown = LIST.filter(t => (!view.part || t.part === view.part) && (!view.freq || t.freq === view.freq) && norm(t.title + " " + t.zh + " " + t.id).includes(q));
+    shown = LIST.filter(t => (!view.part || t.part === view.part) && (!view.freq || t.freq === view.freq) && norm(t.title + " " + t.topic + " " + t.id).includes(q));
     $("#random").disabled = !shown.length;
     $("#out").innerHTML = [1, 2, 3].map(p => {
       const ts = shown.filter(t => t.part === p);
@@ -216,7 +222,7 @@ async function home() {
     const best = store.get("best:" + t.id), run = store.get("run:" + t.id);
     const doing = run && !run.done && Object.keys(run.a || {}).length;
     const tag = doing ? `<span class="score doing">Đang làm</span>` : best ? `<span class="score">${best.s}/${best.n}</span>` : "";
-    return `<li><a href="#/${t.id}"><b>${esc(t.title)}</b>${tag}<span class="meta">${FREQ[t.freq]}${t.zh ? ` · <span lang="zh">${esc(t.zh)}</span>` : ""}</span></a></li>`;
+    return `<li><a href="#/${t.id}"><b>${esc(t.title)}</b>${tag}<span class="meta">${FREQ[t.freq]}${t.topic ? ` · <span lang="en">${esc(t.topic)}</span>` : ""}</span></a></li>`;
   };
   $("#q").oninput = e => { view.q = e.target.value; draw(); };
   $$("[data-part]").forEach(b => b.onclick = () => { view.part = +b.dataset.part; draw(); });
@@ -290,6 +296,17 @@ function mark(t, a) {
   }
   return res;
 }
+
+/* the answer in words: "B. creative thought" instead of just "B" */
+function answerText(t, n) {
+  const g = t.groups.find(g => g.nums.includes(n)), key = t.answers[n];
+  const opts = (g.parts?.find(p => p.nums.includes(n)) || g.items?.find(i => i.n === n))?.o || g.list?.o || [];
+  const o = opts.find(([a]) => a === key[0]);
+  return o ? `${o[0]}. ${o[1]}` : esc(key.join(" / "));
+}
+const explHTML = (t, res) => t.expl.map(e => `<div class="e">
+  ${e.n.map(n => `<p class="a${res[n] ? "" : " miss"}"><span class="num">${n}</span><b>${answerText(t, n)}</b></p>`).join("")}
+  ${e.q.map(q => `<blockquote>${esc(q)}</blockquote>`).join("")}${e.x ? `<p>${esc(e.x)}</p>` : ""}</div>`).join("");
 
 /* ---------------------------------------------------------------- test page */
 async function test(id) {
@@ -385,7 +402,7 @@ async function test(id) {
     const m = Math.floor(S.time / 60), s = S.time % 60;
     $("#result").innerHTML = `<div class="result"><strong>Đúng ${score}/${nums.length} câu</strong><p>Thời gian làm: ${m} phút ${s} giây.</p>
       <div class="row"><button class="btn main" id="again">Làm lại</button>${t.expl.length ? `<button class="btn" id="why">Xem giải thích</button>` : ""}</div></div>`;
-    $("#expl").innerHTML = t.expl.length ? `<details class="expl"><summary>Giải thích đáp án (tiếng Trung, có trích câu tiếng Anh trong bài)</summary>${t.expl.map(i => `<img loading="lazy" src="de/img/${i}" alt="Bảng giải thích đáp án">`).join("")}</details>` : "";
+    $("#expl").innerHTML = t.expl.length ? `<details class="expl"><summary>Giải thích đáp án</summary><div lang="en">${explHTML(t, res)}</div></details>` : "";
     if (t.expl.length) $("#why").onclick = () => { $(".expl").open = true; $(".expl").scrollIntoView({ behavior: "smooth" }); };
     $("#again").onclick = async () => {
       if (!await ask("Làm lại từ đầu? Các câu trả lời và phần tô vàng của lần này sẽ bị xóa.", "Làm lại", "Giữ lại")) return;
