@@ -5,7 +5,7 @@ Trang chủ `index.html` liệt kê 139 đề (Passage 1, 2, 3). Bấm vào mộ
 - Đưa lên mạng: GitHub Pages, nhánh `master`, thư mục `/(root)`.
 - Xem trên máy: `python3 -m http.server 8000` rồi mở `http://localhost:8000`.
 - Tạo lại dữ liệu trong `de/` từ các file PDF: `pip install pymupdf pillow` rồi `python3 Script/build_site.py`.
-- Sửa đáp án: sửa `Script/answers.json` rồi chạy lại lệnh trên.
+- Sửa đáp án: sửa `Script/answers.json` rồi chạy lại lệnh trên. Lời giải thích nằm ở `Script/explanations.json`, tên chủ đề ở `Script/topics.json`.
 
 ---
 
